@@ -67,13 +67,21 @@ sdk.dir=/path/to/android-sdk
 heyLance.keystoreProps=/path/to/keystore.properties
 ```
 
-4. Build a signed release APK:
+4. If `./gradlew` is missing `gradle/wrapper/gradle-wrapper.jar` (that JAR is binary and could not be uploaded with the text-only `push_files` API), generate the wrapper with a local Gradle install:
+
+```bash
+gradle wrapper --gradle-version 8.11.1
+```
+
+5. Build a signed release APK. The first build also downloads the Vosk model:
 
 ```bash
 ./gradlew :app:assembleRelease
 ```
 
 The APK lands at `app/build/outputs/apk/release/app-release.apk`.
+
+Launcher PNG fallbacks and the `docs/hey-lance-main.png` screenshot were also left out of this GitHub tree for the same binary-upload limit. minSdk is 26, so the adaptive XML launcher icons are enough to build and run.
 
 ## License
 
