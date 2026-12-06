@@ -1,0 +1,11 @@
+The speech model bundled in this app is:
+
+  vosk-model-small-en-us-0.15
+  Copyright 2020 Alpha Cephei Inc
+
+It is licensed under the Apache License, Version 2.0:
+  https://www.apache.org/licenses/LICENSE-2.0
+  https://alphacephei.com/vosk/models
+
+The Vosk Android library (com.alphacephei:vosk-android) is also
+distributed under the Apache License 2.0.
