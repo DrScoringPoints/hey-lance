@@ -1,0 +1,24 @@
+.gradle/
+**/build/
+local.properties
+keystore.properties
+*.jks
+*.keystore
+*.p12
+*.pem
+.idea/
+*.iml
+*.apk
+*.aab
+*.ap_
+captures/
+.cxx/
+.DS_Store
+artifacts/
+
+.kotlin/
+
+private/
+
+# Downloaded at build time; too large to keep in this GitHub tree.
+app/src/main/assets/vosk-model-small-en-us/
