@@ -8,9 +8,18 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+    <uses-permission android:name="android.permission.TURN_SCREEN_ON" />
+    <uses-permission android:name="android.permission.SHOW_WHEN_LOCKED" />
 
     <queries>
         <package android:name="ai.x.grok" />
+        <package android:name="ai.x.grok.bot" />
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
     </queries>
 
     <application
@@ -25,6 +34,7 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
+            android:excludeFromRecents="true"
             android:launchMode="singleTop"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
@@ -36,23 +46,46 @@
         <activity
             android:name=".PickerActivity"
             android:exported="false"
+            android:excludeFromRecents="true"
             android:label="@string/picker_title"
             android:windowSoftInputMode="adjustResize" />
 
         <activity
+            android:name=".WakeLaunchActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity="com.heylance.app.wakelaunch"
+            android:allowTaskReparenting="false"
+            android:launchMode="singleInstance"
+            android:theme="@style/Theme.HeyLance.Trampoline"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true" />
+
+        <activity
             android:name=".SettingsActivity"
             android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTop"
             android:label="@string/settings_title" />
+
+        <activity
+            android:name=".PickGrokBotActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:label="@string/grok_bot_app_title" />
 
         <activity
             android:name=".EditBotActivity"
             android:exported="false"
+            android:excludeFromRecents="true"
             android:label="@string/edit_bot_title"
             android:windowSoftInputMode="adjustResize" />
 
         <service
             android:name=".ListeningService"
             android:exported="false"
+            android:stopWithTask="false"
             android:foregroundServiceType="microphone" />
 
         <service

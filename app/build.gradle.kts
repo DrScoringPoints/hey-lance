@@ -24,8 +24,8 @@ android {
         applicationId = "com.heylance.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 21
-        versionName = "2.0.1"
+        versionCode = 30
+        versionName = "2.0.10"
     }
 
     signingConfigs {
@@ -68,40 +68,3 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
 }
 
-val voskModelDir = layout.projectDirectory.dir("src/main/assets/vosk-model-small-en-us")
-val voskModelUrl = "https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip"
-
-tasks.register("downloadVoskModel") {
-    onlyIf { !voskModelDir.file("conf/model.conf").asFile.exists() }
-    doLast {
-        val dest = voskModelDir.asFile
-        dest.parentFile.mkdirs()
-        val tmp = layout.buildDirectory.file("vosk-model-small-en-us-0.15.zip").get().asFile
-        tmp.parentFile.mkdirs()
-        val curl = exec {
-            commandLine("curl", "-L", "--fail", "--retry", "3", "-o", tmp.absolutePath, voskModelUrl)
-            isIgnoreExitValue = true
-        }
-        if (curl.exitValue != 0) {
-            throw GradleException("Failed to download the Vosk model from $voskModelUrl")
-        }
-        exec {
-            commandLine("unzip", "-o", "-q", tmp.absolutePath, "-d", dest.parentFile.absolutePath)
-        }
-        val unpacked = File(dest.parentFile, "vosk-model-small-en-us-0.15")
-        if (unpacked.exists()) {
-            if (dest.exists() && dest.absolutePath != unpacked.absolutePath) {
-                dest.deleteRecursively()
-            }
-            if (dest.absolutePath != unpacked.absolutePath) {
-                unpacked.renameTo(dest)
-            }
-        }
-        tmp.delete()
-        if (!dest.resolve("conf/model.conf").exists()) {
-            throw GradleException("Vosk model download did not unpack conf/model.conf")
-        }
-    }
-}
-
-tasks.named("preBuild").configure { dependsOn("downloadVoskModel") }

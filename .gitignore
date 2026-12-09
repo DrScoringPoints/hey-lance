@@ -19,6 +19,3 @@ artifacts/
 .kotlin/
 
 private/
-
-# Downloaded at build time; too large to keep in this GitHub tree.
-app/src/main/assets/vosk-model-small-en-us/
