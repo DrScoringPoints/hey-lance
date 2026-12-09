@@ -8,6 +8,8 @@ data class BotEntry(
     val type: Type = Type.GROK_BOT,
     val phrases: String = "",
     val isDefault: Boolean = false,
+    /** null means follow the app-wide "Start dictation after opening" setting. */
+    val startDictation: Boolean? = null,
 ) {
     enum class Type { GROK_BOT, GROK_APP }
 
@@ -18,4 +20,6 @@ data class BotEntry(
         Type.GROK_BOT -> "Grok Bot chat"
         Type.GROK_APP -> "Open the Grok app"
     }
+
+    fun shouldStartDictation(globalDefault: Boolean): Boolean = startDictation ?: globalDefault
 }

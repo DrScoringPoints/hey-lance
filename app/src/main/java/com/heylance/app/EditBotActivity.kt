@@ -29,6 +29,11 @@ class EditBotActivity : AppCompatActivity() {
             android.R.layout.simple_spinner_dropdown_item,
             listOf("Grok Bot chat", "Open the Grok app")
         )
+        binding.startDictation.adapter = ArrayAdapter(
+            this,
+            android.R.layout.simple_spinner_dropdown_item,
+            listOf("Follow app setting", "Always", "Never")
+        )
 
         botId = intent.getStringExtra(EXTRA_ID)
         val existing = botId?.let { prefs.bot(it) }
@@ -40,6 +45,13 @@ class EditBotActivity : AppCompatActivity() {
             binding.phrase.setText(existing.phrases)
             binding.type.setSelection(if (existing.type == BotEntry.Type.GROK_APP) 1 else 0)
             binding.isDefault.isChecked = existing.isDefault
+            binding.startDictation.setSelection(
+                when (existing.startDictation) {
+                    true -> 1
+                    false -> 2
+                    null -> 0
+                }
+            )
             binding.delete.visibility = android.view.View.VISIBLE
         } else {
             binding.heading.text = "Add a bot"
@@ -86,6 +98,11 @@ class EditBotActivity : AppCompatActivity() {
             type = type,
             phrases = binding.phrase.text?.toString()?.trim().orEmpty(),
             isDefault = binding.isDefault.isChecked,
+            startDictation = when (binding.startDictation.selectedItemPosition) {
+                1 -> true
+                2 -> false
+                else -> null
+            },
         )
         prefs.upsert(bot)
         finish()
