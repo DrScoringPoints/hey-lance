@@ -5,7 +5,7 @@ A personal Android voice assistant you sideload on your phone. It listens for a 
 This tree is a **December 2026 rebuild**, directed by Devin and built with Grok Bot. It reconstructs the 1.0.x features from memory after the original source was lost. It is not a line-for-line copy of the October 2026 app.
 
 Package: `com.heylance.app`  
-Current version: 2.0.11
+Current version: 2.0.12
 
 
 ## Features
@@ -27,6 +27,7 @@ Current version: 2.0.11
 - Bot-list JSON import and export, so a personal roster can be loaded without baking names into the source
 - Share last auto-tap log, for tuning the Grok home-screen tap
 - The shared auto-tap log keeps the last 10 heard wakes (attempts). An attempt starts at its "wake start trampoline" line, or at the auto-tap "start v..." line when the wake logged no trampoline. Older attempts are dropped; starting auto-tap no longer wipes earlier wakes, and sharing trims an old long log (2.0.11)
+- Stricter wake check: a result with no word confidence never wakes (partial or final), and a result that mixes in "[unk]" or whose word list does not spell the heard text is rejected. The shared log gets a "wake heard accepted/rejected" line for each result that named a wake phrase, showing the heard text, per-word confidence, minConf, the sensitivity threshold and the reason. Rejected lines are not counted as attempts and only the newest 20 are kept (2.0.12)
 - Hey Lance stays out of Recents so swiping away background apps will not close it by mistake. Listening keeps running; the persistent notification opens Settings
 - No ads, no sign-in, no analytics, and no API tokens in the source
 

@@ -207,6 +207,7 @@ class ListeningService : Service() {
         val gate = VoiceActivityGate(SAMPLE_RATE)
         var lastFire = 0L
         var lastFalse = 0L
+        var lastWakeLogLine: String? = null
         var lastLockSync = 0L
         var lastGoodFrame = 0L
         var lastRestart = 0L
@@ -246,6 +247,14 @@ class ListeningService : Service() {
             return true
         }
 
+        /** Append a wake-check line, skipping a repeat of the same line in a row (growing partials). */
+        fun logWakeCheck(heard: HeardResult, ended: Boolean, wakeSens: Int, phraseMatched: Boolean) {
+            val line = WakeCheckLog.line(heard, ended, wakeSens, phraseMatched)
+            if (line == lastWakeLogLine) return
+            lastWakeLogLine = line
+            runCatching { prefs.appendAutoTapLog(line) }
+        }
+
         /**
          * Runs the wake checks on one Vosk result. Returns true if a wake fired.
          * Partials are only asked for while the gate is open and Vosk has not
@@ -258,10 +267,7 @@ class ListeningService : Service() {
             if (firedAt - lastFire < COOLDOWN_MS) return false
             val wakeSens = prefs.wakeSensitivity
             if (WakeGate.inFalseCooldown(lastFalse, firedAt, wakeSens)) return false
-            if (!WakeGate.accept(heard, wakeSens, finalResult = ended)) {
-                if (ended) lastFalse = firedAt
-                return false
-            }
+            val gateOk = WakeGate.accept(heard, wakeSens, finalResult = ended)
             val match = PhraseMatcher.match(
                 heard = heard.text,
                 wakePhrase = prefs.wakePhrase,
@@ -270,9 +276,17 @@ class ListeningService : Service() {
                 skipPicker = prefs.skipPicker,
                 pickerOpen = prefs.pickerOpen,
                 finalResult = ended,
-            ) ?: return false
+            )
+            if (!gateOk || match == null) {
+                // Log only results that named a wake phrase: those are the ones that
+                // could have fired, and ordinary speech stays out of the log.
+                if (match != null) logWakeCheck(heard, ended, wakeSens, phraseMatched = true)
+                if (!gateOk && ended) lastFalse = firedAt
+                return false
+            }
             lastFire = firedAt
             handleMatch(match)
+            logWakeCheck(heard, ended, wakeSens, phraseMatched = true)
             return true
         }
 

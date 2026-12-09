@@ -16,6 +16,12 @@ package com.heylance.app
  */
 object AutoTapLogRetention {
     const val KEEP_ATTEMPTS = 10
+
+    /**
+     * 2.0.12: rejected wake-check lines ("wake heard rejected ...") are not attempts, so
+     * they never push out a real attempt. They are capped separately to this many lines.
+     */
+    const val KEEP_REJECTED_WAKE_LINES = 20
     const val EMPTY = "No auto-tap log yet."
 
     /**
@@ -89,8 +95,19 @@ object AutoTapLogRetention {
     fun trim(text: String, keep: Int = KEEP_ATTEMPTS): String {
         if (text == EMPTY) return text
         val attempts = splitAttempts(text)
-        if (attempts.size <= keep) return text
-        return attempts.takeLast(keep).joinToString("")
+        val kept = if (attempts.size <= keep) text else attempts.takeLast(keep).joinToString("")
+        return capRejectedWakeLines(kept)
+    }
+
+    fun isRejectedWakeLine(line: String): Boolean = line.contains(WakeCheckLog.REJECTED_MARK)
+
+    /** Drop the oldest rejected wake-check lines beyond [keepRejected]. Other lines stay. */
+    fun capRejectedWakeLines(text: String, keepRejected: Int = KEEP_REJECTED_WAKE_LINES): String {
+        val lines = linesWithEndings(text)
+        val rejected = lines.indices.filter { isRejectedWakeLine(lines[it]) }
+        if (rejected.size <= keepRejected) return text
+        val drop = rejected.dropLast(keepRejected).toHashSet()
+        return lines.filterIndexed { i, _ -> i !in drop }.joinToString("")
     }
 
     private fun linesWithEndings(text: String): List<String> {

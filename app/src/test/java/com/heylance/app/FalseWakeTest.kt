@@ -45,10 +45,13 @@ class FalseWakeTest {
     }
 
     @Test
-    fun partialWithoutAnyConfidenceWaitsForTheFinalResult() {
+    fun resultWithoutAnyConfidenceNeverWakes() {
         val h = HeardResult("hey lance")
         assertFalse(WakeGate.accept(h, wakeSensitivity = 0, finalResult = false))
-        assertTrue(WakeGate.accept(h, wakeSensitivity = 0, finalResult = true))
+        // 2.0.12: a final with no word confidence is rejected too.
+        assertFalse(WakeGate.accept(h, wakeSensitivity = 0, finalResult = true))
+        assertFalse(WakeGate.accept(h, wakeSensitivity = 2, finalResult = true))
+        assertEquals("no-confidence", WakeGate.rejectReason(h, 0))
     }
 
     @Test
@@ -79,5 +82,84 @@ class FalseWakeTest {
         assertTrue(ForegroundTracker.isDictationActive(nowMs = 5_000L))
         assertFalse(ForegroundTracker.isDictationActive(nowMs = 1_000L + ForegroundTracker.MAX_UI_ACTIVE_MS + 1))
         ForegroundTracker.clearDictation()
+    }
+
+    private val devinRoster = listOf(
+        BotEntry("lance", "Lance", phrases = "hey lance", isDefault = true),
+        BotEntry("egg", "dr eggbot", phrases = "hey egg bot, hey dr egg bot"),
+        BotEntry("panther", "Panther", phrases = "hey panther"),
+    )
+
+    private fun phraseMatch(heard: String) = PhraseMatcher.match(
+        heard, "hey lance", "open picker", devinRoster,
+        skipPicker = false, pickerOpen = false, finalResult = true,
+    )
+
+    /** Same decision ListeningService.checkHeard makes: gate ok AND a phrase matched. */
+    private fun wakes(json: String, ended: Boolean = true, sens: Int = 0): Boolean {
+        val h = HeardResult.parse(json)
+        return WakeGate.accept(h, sens, finalResult = ended) && phraseMatch(h.text) != null
+    }
+
+    @Test
+    fun confidentHeyDrEggbotStillWakes() {
+        val json = """{"result":[{"conf":0.98,"word":"hey"},{"conf":0.93,"word":"dr"},{"conf":0.95,"word":"eggbot"}],"text":"hey dr eggbot"}"""
+        assertTrue(wakes(json))
+        assertEquals("egg", phraseMatch("hey dr eggbot")!!.botId)
+        assertTrue(wakes("""{"partial":"hey dr egg bot","partial_result":[{"conf":0.97,"word":"hey"},{"conf":0.9,"word":"dr"},{"conf":0.92,"word":"egg"},{"conf":0.9,"word":"bot"}]}""", ended = false))
+    }
+
+    @Test
+    fun confidentHeyLanceStillWakes() {
+        val json = """{"result":[{"conf":0.99,"word":"hey"},{"conf":0.96,"word":"lance"}],"text":"hey lance"}"""
+        assertTrue(wakes(json))
+        assertEquals("lance", phraseMatch("hey lance")!!.botId)
+    }
+
+    @Test
+    fun unkMixedIntoThePhraseIsRejected() {
+        val json = """{"result":[{"conf":0.99,"word":"[unk]"},{"conf":0.95,"word":"hey"},{"conf":0.9,"word":"dr"},{"conf":0.9,"word":"eggbot"}],"text":"[unk] hey dr eggbot"}"""
+        assertNotNull(phraseMatch("[unk] hey dr eggbot"))
+        assertFalse(wakes(json))
+        assertEquals("unk-token", WakeGate.rejectReason(HeardResult.parse(json), 0))
+    }
+
+    @Test
+    fun wordListThatDoesNotSpellTheTextIsRejected() {
+        // Text claims the wake phrase, but the words Vosk scored are other speech.
+        val json = """{"result":[{"conf":0.9,"word":"how"},{"conf":0.9,"word":"are"},{"conf":0.9,"word":"they"},{"conf":0.9,"word":"boy"}],"text":"hey dr eggbot"}"""
+        assertFalse(wakes(json))
+        assertEquals("words-differ-from-text", WakeGate.rejectReason(HeardResult.parse(json), 0))
+    }
+
+    @Test
+    fun finalPhraseWithWordsButNoConfidenceIsRejected() {
+        val json = """{"result":[{"word":"hey"},{"word":"dr"},{"word":"eggbot"}],"text":"hey dr eggbot"}"""
+        assertFalse(wakes(json))
+        assertEquals("no-confidence", WakeGate.rejectReason(HeardResult.parse(json), 0))
+    }
+
+    @Test
+    fun ordinarySentenceAboutDesertEdgeDoesNotWakeAnyBot() {
+        // Devin: "I couldn't believe Desert Edge and Desert Mountain were staying in 5A ... how are they? Boy"
+        for (heard in listOf(
+            "i couldn't believe desert edge and desert mountain were staying in 5a",
+            "how are they boy",
+            "how are they",
+            "desert edge",
+            "they boy",
+            "edge boy",
+            "hey boy",
+            "hey they",
+            "egg",
+            "bot",
+            "dr",
+        )) {
+            assertNull(heard, phraseMatch(heard))
+            assertNull(heard, PhraseMatcher.match(heard, "hey lance", "open picker", devinRoster, false, false, false))
+        }
+        // If Vosk's grammar snaps that speech onto "hey dr eggbot" but marks the rest unknown, reject.
+        val snapped = """{"result":[{"conf":0.8,"word":"[unk]"},{"conf":0.7,"word":"[unk]"},{"conf":0.9,"word":"hey"},{"conf":0.85,"word":"dr"},{"conf":0.8,"word":"eggbot"},{"conf":0.6,"word":"[unk]"}],"text":"[unk] [unk] hey dr eggbot [unk]"}"""
+        assertFalse(wakes(snapped))
     }
 }

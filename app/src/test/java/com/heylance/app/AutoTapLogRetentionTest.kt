@@ -170,4 +170,32 @@ class AutoTapLogRetentionTest {
         w.onBeginSession(1)
         assertEquals("+1ms start v2.0.11 target=Lance\n", w.write(AutoTapLogRetention.EMPTY, "+1ms start v2.0.11 target=Lance\n"))
     }
+
+    private fun rejected(i: Int) =
+        "+${i}ms wake heard rejected final heard=\"hey dr eggbot\" words=[[unk]:0.70 hey:0.90] minConf=0.70 threshold=0.65 sens=Low reason=unk-token\n"
+
+    @Test
+    fun rejectedWakeLinesAreNotAttempts() {
+        val log = wakeWithSession(1) + rejected(1) + rejected(2) + wakeWithSession(2)
+        assertEquals(2, AutoTapLogRetention.attemptCount(log))
+    }
+
+    @Test
+    fun manyRejectedWakesDoNotPushOutRealAttempts() {
+        val attempts = (1..10).map { wakeWithSession(it, "Bot$it") }
+        val log = attempts.joinToString("") { it + (1..5).joinToString("") { i -> rejected(i) } }
+        val trimmed = AutoTapLogRetention.trim(log)
+        assertEquals(10, AutoTapLogRetention.attemptCount(trimmed))
+        for (a in attempts) assertTrue(trimmed.contains(a))
+        val rejectedKept = trimmed.lines().count { AutoTapLogRetention.isRejectedWakeLine(it) }
+        assertEquals(AutoTapLogRetention.KEEP_REJECTED_WAKE_LINES, rejectedKept)
+    }
+
+    @Test
+    fun acceptedWakeLineStaysWithItsAttempt() {
+        val accepted = "+5ms wake heard accepted final heard=\"hey lance\" words=[hey:0.99 lance:0.95] minConf=0.95 threshold=0.65 sens=Low reason=ok\n"
+        val log = wakeWithSession(1) + wakeWithSession(2).replaceFirst("\n", "\n" + accepted)
+        assertEquals(2, AutoTapLogRetention.attemptCount(log))
+        assertEquals(log, AutoTapLogRetention.trim(log))
+    }
 }

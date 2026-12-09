@@ -23,19 +23,33 @@ object WakeGate {
         return t == "hey" || t == "hay" || t == "he" || t == "hey hey"
     }
 
+    const val UNKNOWN_TOKEN = "unk"
+
     /**
-     * False if this utterance must be ignored. Missing confidence is allowed
-     * for a complete phrase (grammar results sometimes omit word conf), but
-     * a bare "hey" is always rejected.
+     * False if this utterance must be ignored. A bare "hey" is always rejected.
+     *
+     * 2.0.12 (false wake "how are they? Boy" -> dr eggbot): a result with no word
+     * confidence is rejected, partial or final. Before, a final with no confidence
+     * was let through unchecked. A result that mixes in "[unk]" (speech Vosk could not
+     * fit to a wake phrase) is rejected, and so is one whose word list does not spell
+     * the heard text.
      */
+    @Suppress("UNUSED_PARAMETER")
     fun accept(result: HeardResult, wakeSensitivity: Int, finalResult: Boolean = true): Boolean {
+        return rejectReason(result, wakeSensitivity) == null
+    }
+
+    /** Why [accept] said no, for the wake log. Null when it said yes. */
+    fun rejectReason(result: HeardResult, wakeSensitivity: Int): String? {
         val text = PhraseMatcher.normalize(result.text)
-        if (text.isEmpty()) return false
-        if (isBareHey(text)) return false
-        // A partial with no word confidence cannot be checked, so it must wait
-        // for the final result instead of firing on whatever the grammar guessed.
-        val min = result.minConf ?: return finalResult
-        return min >= minConfidence(wakeSensitivity)
+        if (text.isEmpty()) return "empty"
+        if (isBareHey(text)) return "bare-hey"
+        if (result.hasUnknownToken()) return "unk-token"
+        if (!result.wordsSpellText()) return "words-differ-from-text"
+        if (!result.everyWordHasConfidence()) return "no-confidence"
+        val min = result.minConf ?: return "no-confidence"
+        if (min < minConfidence(wakeSensitivity)) return "low-confidence"
+        return null
     }
 
     fun inFalseCooldown(lastFalseAtMs: Long, nowMs: Long, wakeSensitivity: Int): Boolean {

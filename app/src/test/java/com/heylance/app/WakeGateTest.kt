@@ -58,8 +58,8 @@ class WakeGateTest {
     }
 
     @Test
-    fun missingConfidenceStillAllowsCompletePhrase() {
-        assertTrue(WakeGate.accept(HeardResult("hey panther"), wakeSensitivity = 0))
+    fun missingConfidenceRejectsCompletePhrase() {
+        assertFalse(WakeGate.accept(HeardResult("hey panther"), wakeSensitivity = 0))
     }
 
     @Test

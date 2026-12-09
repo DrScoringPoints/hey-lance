@@ -17,6 +17,34 @@ data class HeardResult(
             return vals.average()
         }
 
+    /** True when the text or any word is "[unk]": speech Vosk could not fit to a wake phrase. */
+    fun hasUnknownToken(): Boolean {
+        val inText = PhraseMatcher.normalize(text).split(' ').any { it == WakeGate.UNKNOWN_TOKEN }
+        val inWords = words.any { PhraseMatcher.normalize(it.word) == WakeGate.UNKNOWN_TOKEN }
+        return inText || inWords
+    }
+
+    /** True when there is at least one word and every word carries a confidence. */
+    fun everyWordHasConfidence(): Boolean = words.isNotEmpty() && words.all { it.conf != null }
+
+    /**
+     * True when the per-word list spells the heard text. With no word list at all this is
+     * true (the no-confidence check rejects that case).
+     */
+    fun wordsSpellText(): Boolean {
+        if (words.isEmpty()) return true
+        val spelled = words.map { PhraseMatcher.normalize(it.word) }.filter { it.isNotEmpty() }.joinToString(" ")
+        return spelled == PhraseMatcher.normalize(text)
+    }
+
+    /** e.g. "[hey:0.98 dr:0.91 eggbot:0.95]", "?" for a word without confidence, "[none]" with no word list. */
+    fun wordsForLog(): String {
+        if (words.isEmpty()) return "[none]"
+        return words.joinToString(separator = " ", prefix = "[", postfix = "]") { w ->
+            w.word + ":" + (w.conf?.let { String.format(java.util.Locale.US, "%.2f", it) } ?: "?")
+        }
+    }
+
     companion object {
         fun parse(json: String?): HeardResult {
             if (json.isNullOrBlank()) return HeardResult("")
