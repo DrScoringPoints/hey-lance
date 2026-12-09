@@ -6,10 +6,16 @@ object AutoTapMatcher {
         if (t.isEmpty()) return false
         val nameN = PhraseMatcher.normalize(name)
         val labelN = PhraseMatcher.normalize(label)
-        if (labelN.isNotEmpty() && (t == labelN || t.startsWith("$labelN ") || t.contains("chat with $labelN"))) {
+        if (labelN.isNotEmpty() && (
+            PhraseMatcher.containsPhrase(t, labelN) ||
+                t.contains("chat with $labelN")
+        )) {
             return true
         }
-        if (nameN.isNotEmpty() && (t == nameN || t.startsWith("$nameN ") || t.contains("chat with $nameN"))) {
+        if (nameN.isNotEmpty() && (
+            PhraseMatcher.containsPhrase(t, nameN) ||
+                t.contains("chat with $nameN")
+        )) {
             return true
         }
         return false
