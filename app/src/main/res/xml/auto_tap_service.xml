@@ -4,7 +4,7 @@
     android:accessibilityFeedbackType="feedbackGeneric"
     android:accessibilityFlags="flagReportViewIds|flagRetrieveInteractiveWindows"
     android:canRetrieveWindowContent="true"
+    android:canPerformGestures="true"
     android:description="@string/a11y_description"
     android:notificationTimeout="80"
-    android:packageNames="ai.x.grok"
     android:settingsActivity="com.heylance.app.SettingsActivity" />

@@ -15,7 +15,10 @@ import android.content.IntentFilter
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.os.BatteryManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.IBinder
 import android.os.PowerManager
 import android.os.SystemClock
@@ -25,7 +28,6 @@ import org.vosk.LibVosk
 import org.vosk.LogLevel
 import org.vosk.Model
 import org.vosk.Recognizer
-import kotlin.math.sqrt
 
 class ListeningService : Service() {
 
@@ -33,27 +35,45 @@ class ListeningService : Service() {
     private var thread: Thread? = null
     @Volatile private var running = false
     @Volatile private var pausedLocked = false
+    @Volatile private var pausedForTarget = false
+    @Volatile private var pausedBattery = false
+    @Volatile private var batteryPercent = -1
+    @Volatile private var batteryCharging = false
+    private val pauseLock = Object()
     private var wakeLock: PowerManager.WakeLock? = null
     @Volatile private var reloadRequested = false
     private var receiverRegistered = false
+    private val handler = Handler(Looper.getMainLooper())
+    private val watchdog = object : Runnable {
+        override fun run() {
+            if (!running || !prefs.listeningEnabled) return
+            if (thread?.isAlive != true) startLoop()
+            handler.postDelayed(this, 5_000L)
+        }
+    }
 
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             when (intent?.action) {
-                Intent.ACTION_SCREEN_OFF -> {
-                    prefs.screenOn = false
-                    pausedLocked = prefs.pauseWhileLocked
-                    updateNotification()
-                }
-                Intent.ACTION_USER_PRESENT, Intent.ACTION_SCREEN_ON -> {
-                    if (intent.action == Intent.ACTION_USER_PRESENT || !prefs.pauseWhileLocked) {
-                        prefs.screenOn = true
-                        pausedLocked = false
-                        updateNotification()
-                    }
+                Intent.ACTION_SCREEN_OFF,
+                Intent.ACTION_SCREEN_ON,
+                Intent.ACTION_USER_PRESENT -> syncLockState()
+                Intent.ACTION_BATTERY_CHANGED -> {
+                    readBattery(intent)
+                    syncLockState()
                 }
             }
         }
+    }
+
+    private fun readBattery(intent: Intent?) {
+        if (intent == null) return
+        val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+        val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
+        batteryPercent = if (level >= 0 && scale > 0) level * 100 / scale else -1
+        val status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
+        batteryCharging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
+            status == BatteryManager.BATTERY_STATUS_FULL
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -73,8 +93,12 @@ class ListeningService : Service() {
             addAction(Intent.ACTION_SCREEN_OFF)
             addAction(Intent.ACTION_SCREEN_ON)
             addAction(Intent.ACTION_USER_PRESENT)
+            addAction(Intent.ACTION_BATTERY_CHANGED)
         }
-        ContextCompat.registerReceiver(this, screenReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        // Sticky broadcast: returns the current battery state right away.
+        readBattery(
+            ContextCompat.registerReceiver(this, screenReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        )
         receiverRegistered = true
         val pm = getSystemService(POWER_SERVICE) as PowerManager
         wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "heylance:listen").apply {
@@ -97,14 +121,36 @@ class ListeningService : Service() {
             reloadRequested = true
         }
         startLoop()
+        handler.removeCallbacks(watchdog)
+        handler.postDelayed(watchdog, 5_000L)
         return START_STICKY
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        val action = TaskRemovedPolicy.decide(prefs.listeningEnabled, hasMicPermission())
+        if (action == TaskRemovedPolicy.Action.KEEP_AND_RESTART) {
+            // A Recents swipe must not kill listening. Re-assert the FGS and
+            // ask the system to start us again if this process is still going down.
+            startAsForeground()
+            startLoop()
+            runCatching {
+                ContextCompat.startForegroundService(
+                    applicationContext,
+                    Intent(applicationContext, ListeningService::class.java),
+                )
+            }
+            return
+        }
+        super.onTaskRemoved(rootIntent)
     }
 
     override fun onDestroy() {
         running = false
         isRunning = false
+        synchronized(pauseLock) { pauseLock.notifyAll() }
         instance = null
         thread = null
+        handler.removeCallbacks(watchdog)
         if (receiverRegistered) runCatching { unregisterReceiver(screenReceiver) }
         wakeLock?.let { if (it.isHeld) it.release() }
         super.onDestroy()
@@ -113,153 +159,290 @@ class ListeningService : Service() {
     private fun startLoop() {
         if (thread?.isAlive == true) return
         running = true
-        pausedLocked = prefs.pauseWhileLocked && !isInteractive()
+        syncLockState()
         thread = Thread({ listenLoop() }, "hey-lance-listen").also { it.start() }
     }
 
-    private fun isInteractive(): Boolean {
-        val pm = getSystemService(POWER_SERVICE) as PowerManager
-        return pm.isInteractive
+    private fun syncLockState() {
+        val pause = LockPause.shouldPause(this, prefs.pauseWhileLocked)
+        val battery = BatterySaver.shouldPause(prefs.batterySaver, batteryPercent, batteryCharging)
+        val changed = pausedLocked != pause || pausedBattery != battery
+        pausedLocked = pause
+        pausedBattery = battery
+        if (changed) {
+            synchronized(pauseLock) { pauseLock.notifyAll() }
+            if (isRunning) updateNotification()
+        }
+    }
+
+    /** While the mic is released, sleep until a screen/unlock/battery event or the timeout. */
+    private fun waitWhilePaused(timeoutMs: Long) {
+        synchronized(pauseLock) {
+            if (!running) return
+            try {
+                pauseLock.wait(timeoutMs)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            }
+        }
+    }
+
+    private fun setWakeLockHeld(hold: Boolean) {
+        val wl = wakeLock ?: return
+        if (hold && !wl.isHeld) {
+            wl.acquire(WAKE_LOCK_TIMEOUT_MS)
+        } else if (!hold && wl.isHeld) {
+            wl.release()
+        }
     }
 
     private fun listenLoop() {
         var record: AudioRecord? = null
         var model: Model? = null
-        var recognizer: Recognizer? = null
-        try {
-            val modelDir = ModelInstaller.ensure(this)
-            LibVosk.setLogLevel(LogLevel.WARNINGS)
-            model = Model(modelDir.absolutePath)
-            var rec = buildRecognizer(model)
-            recognizer = rec
+        var rec: Recognizer? = null
+        val shortBuf = ShortArray(FRAME_SAMPLES)
+        val byteBuf = ByteArray(FRAME_SAMPLES * 2)
+        val preRollBuf = ShortArray(SAMPLE_RATE * VoiceActivityGate.PRE_ROLL_MS / 1000)
+        val preRollBytes = ByteArray(preRollBuf.size * 2)
+        val gate = VoiceActivityGate(SAMPLE_RATE)
+        var lastFire = 0L
+        var lastFalse = 0L
+        var lastLockSync = 0L
+        var lastGoodFrame = 0L
+        var lastRestart = 0L
+        var backoff = ListenRestartPolicy.resetBackoff()
+
+        fun stopRecord() {
+            runCatching { record?.stop() }
+            runCatching { record?.release() }
+            record = null
+            setWakeLockHeld(false)
+            gate.reset()
+        }
+
+        fun startRecord(): Boolean {
+            stopRecord()
             val minBuf = AudioRecord.getMinBufferSize(
                 SAMPLE_RATE,
                 AudioFormat.CHANNEL_IN_MONO,
                 AudioFormat.ENCODING_PCM_16BIT
             ).coerceAtLeast(SAMPLE_RATE / 5 * 2)
-            record = AudioRecord(
+            val created = AudioRecord(
                 MediaRecorder.AudioSource.VOICE_RECOGNITION,
                 SAMPLE_RATE,
                 AudioFormat.CHANNEL_IN_MONO,
                 AudioFormat.ENCODING_PCM_16BIT,
                 minBuf * 2
             )
-            if (record.state != AudioRecord.STATE_INITIALIZED) return
-            record.startRecording()
-            wakeLock?.acquire(60 * 60 * 1000L)
+            if (created.state != AudioRecord.STATE_INITIALIZED) {
+                runCatching { created.release() }
+                record = null
+                return false
+            }
+            created.startRecording()
+            record = created
+            // Keep the CPU awake only while we are actually recording.
+            setWakeLockHeld(true)
+            return true
+        }
 
-            val shortBuf = ShortArray(minBuf / 2)
-            val byteBuf = ByteArray(shortBuf.size * 2)
-            var inUtterance = false
-            var lastFire = 0L
+        /**
+         * Runs the wake checks on one Vosk result. Returns true if a wake fired.
+         * Partials are only asked for while the gate is open and Vosk has not
+         * ended the utterance, which is what lets a confident full "hey <name>"
+         * fire early.
+         */
+        fun checkHeard(heard: HeardResult, ended: Boolean): Boolean {
+            if (heard.text.isBlank()) return false
+            val firedAt = SystemClock.elapsedRealtime()
+            if (firedAt - lastFire < COOLDOWN_MS) return false
+            val wakeSens = prefs.wakeSensitivity
+            if (WakeGate.inFalseCooldown(lastFalse, firedAt, wakeSens)) return false
+            if (!WakeGate.accept(heard, wakeSens, finalResult = ended)) {
+                if (ended) lastFalse = firedAt
+                return false
+            }
+            val match = PhraseMatcher.match(
+                heard = heard.text,
+                wakePhrase = prefs.wakePhrase,
+                pickerPhrase = prefs.pickerPhrase,
+                bots = prefs.bots(),
+                skipPicker = prefs.skipPicker,
+                pickerOpen = prefs.pickerOpen,
+                finalResult = ended,
+            ) ?: return false
+            lastFire = firedAt
+            handleMatch(match)
+            return true
+        }
+
+        fun checkResult(currentRec: Recognizer, ended: Boolean): Boolean {
+            val json = if (ended) currentRec.result else currentRec.partialResult
+            return checkHeard(HeardResult.parse(json), ended)
+        }
+
+        /** Feeds [n] samples to Vosk and checks the result. Returns true if a wake fired. */
+        fun feedRecognizer(samples: ShortArray, n: Int, dest: ByteArray): Boolean {
+            val currentRec = rec ?: return false
+            if (n <= 0) return false
+            shortsToBytes(samples, n, dest)
+            val ended = currentRec.acceptWaveForm(dest, n * 2)
+            return checkResult(currentRec, ended)
+        }
+
+        try {
+            val modelDir = ModelInstaller.ensure(this)
+            LibVosk.setLogLevel(LogLevel.WARNINGS)
+            model = Model(modelDir.absolutePath)
+            rec = buildRecognizer(model!!)
+            lastGoodFrame = SystemClock.elapsedRealtime()
+            // 0 = never started, so the first pass may open the mic right away.
+            lastRestart = 0L
 
             while (running && prefs.listeningEnabled) {
                 if (reloadRequested) {
                     reloadRequested = false
-                    runCatching { rec.close() }
-                    rec = buildRecognizer(model)
-                    recognizer = rec
+                    runCatching { rec?.close() }
+                    rec = buildRecognizer(model!!)
                 }
-                val n = record.read(shortBuf, 0, shortBuf.size)
-                if (n <= 0) continue
-                // 1.0.12: keep the mic held while locked; only skip recognition.
-                if (pausedLocked) {
-                    inUtterance = false
-                    continue
-                }
-                val rms = rms(shortBuf, n)
-                val gate = prefs.soundGate
-                val threshold = prefs.soundThreshold()
-                if (gate && rms < threshold && !inUtterance) {
-                    // 1.0.13: do not reset the recognizer on quiet frames mid-utterance.
-                    continue
-                }
-                if (rms >= threshold) inUtterance = true
-                shortsToBytes(shortBuf, n, byteBuf)
-                val ended = rec.acceptWaveForm(byteBuf, n * 2)
-                val text = if (ended) {
-                    inUtterance = false
-                    extractText(rec.result)
-                } else {
-                    extractText(rec.partialResult)
-                }
-                if (text.isBlank()) continue
                 val now = SystemClock.elapsedRealtime()
-                if (now - lastFire < COOLDOWN_MS) continue
-                val match = PhraseMatcher.match(
-                    heard = text,
-                    wakePhrase = prefs.wakePhrase,
-                    pickerPhrase = prefs.pickerPhrase,
-                    bots = prefs.bots(),
-                    skipPicker = prefs.skipPicker,
-                    pickerOpen = prefs.pickerOpen,
+                if (now - lastLockSync >= LOCK_POLL_MS) {
+                    lastLockSync = now
+                    syncLockState()
+                }
+                val dictationActive = ForegroundTracker.isDictationActive(now)
+                if (pausedForTarget != dictationActive) {
+                    pausedForTarget = dictationActive
+                    if (isRunning) updateNotification()
+                }
+                val healthy = record != null && record!!.state == AudioRecord.STATE_INITIALIZED &&
+                    record!!.recordingState == AudioRecord.RECORDSTATE_RECORDING
+                val targetFront = if (healthy && !pausedLocked && !pausedBattery && !dictationActive) {
+                    ForegroundTracker.isTargetInFront(prefs.resolvedGrokBotPackage(), now)
+                } else {
+                    false
+                }
+                val action = ListenRestartPolicy.decide(
+                    listeningEnabled = true,
+                    lockPaused = pausedLocked,
+                    batterySaverPaused = pausedBattery,
+                    dictationActive = dictationActive,
+                    targetAppInFront = targetFront,
+                    recordHealthy = healthy,
+                    lastGoodFrameAtMs = lastGoodFrame,
+                    lastRestartAtMs = lastRestart,
+                    nowMs = now,
+                    backoffMs = backoff,
                 )
-                if (match != null) {
-                    lastFire = now
-                    rec.reset()
-                    inUtterance = false
-                    handleMatch(match)
+                when (action) {
+                    ListenRestartPolicy.Action.RELEASE_MIC -> {
+                        if (record != null) {
+                            stopRecord()
+                            runCatching { rec?.reset() }
+                        }
+                        // Screen/unlock/battery events wake this early via pauseLock.
+                        waitWhilePaused(PAUSED_WAIT_MS)
+                    }
+                    ListenRestartPolicy.Action.RESTART_MIC -> {
+                        stopRecord()
+                        runCatching { rec?.reset() }
+                        val ok = startRecord()
+                        lastRestart = SystemClock.elapsedRealtime()
+                        lastGoodFrame = lastRestart
+                        backoff = if (ok) ListenRestartPolicy.resetBackoff()
+                            else ListenRestartPolicy.nextBackoff(backoff)
+                        if (!ok) waitWhilePaused(ListenRestartPolicy.IDLE_SLEEP_MS)
+                    }
+                    ListenRestartPolicy.Action.RECORD -> {
+                        val n = try {
+                            record!!.read(shortBuf, 0, shortBuf.size)
+                        } catch (_: Exception) {
+                            -1
+                        }
+                        if (n <= 0) {
+                            SystemClock.sleep(50L)
+                            continue
+                        }
+                        // n>0 counts as a live frame even when RMS is 0 (Grok Bot
+                        // can silence concurrent capture without killing the recorder).
+                        lastGoodFrame = SystemClock.elapsedRealtime()
+                        backoff = ListenRestartPolicy.resetBackoff()
+
+                        val useGate = prefs.soundGate
+                        val gateAction = if (useGate) {
+                            gate.onFrame(shortBuf, n, n * 1000L / SAMPLE_RATE, prefs.soundThreshold())
+                        } else {
+                            VoiceActivityGate.Action.FEED
+                        }
+                        when (gateAction) {
+                            VoiceActivityGate.Action.SKIP -> {
+                                // Quiet: Vosk does no work on this frame.
+                            }
+                            VoiceActivityGate.Action.OPEN -> {
+                                val pre = gate.takePreRoll(preRollBuf)
+                                var fired = feedRecognizer(preRollBuf, pre, preRollBytes)
+                                if (!fired) fired = feedRecognizer(shortBuf, n, byteBuf)
+                                if (fired) {
+                                    runCatching { rec?.reset() }
+                                    gate.reset()
+                                }
+                            }
+                            VoiceActivityGate.Action.FEED -> {
+                                if (feedRecognizer(shortBuf, n, byteBuf)) {
+                                    runCatching { rec?.reset() }
+                                    gate.reset()
+                                }
+                            }
+                            VoiceActivityGate.Action.CLOSE -> {
+                                val currentRec = rec
+                                if (currentRec != null) {
+                                    feedRecognizer(shortBuf, n, byteBuf)
+                                    // End of the utterance: flush Vosk's final result once.
+                                    val heard = HeardResult.parse(currentRec.finalResult)
+                                    if (heard.text.isNotBlank()) {
+                                        checkHeard(heard, ended = true)
+                                    }
+                                    currentRec.reset()
+                                }
+                            }
+                        }
+                    }
                 }
             }
         } catch (_: Exception) {
-            // Stay quiet; the user can toggle listening off and on.
+            // The watchdog restarts this loop if listening is still on.
         } finally {
-            runCatching { record?.stop() }
-            runCatching { record?.release() }
-            runCatching { recognizer?.close() }
+            pausedForTarget = false
+            stopRecord()
+            runCatching { rec?.close() }
             runCatching { model?.close() }
-            wakeLock?.let { if (it.isHeld) it.release() }
+            setWakeLockHeld(false)
         }
     }
 
     private fun buildRecognizer(model: Model): Recognizer {
-        val phrases = linkedSetOf<String>()
-        phrases += prefs.wakePhrase
-        phrases += prefs.pickerPhrase
-        for (bot in prefs.bots()) {
-            phrases += bot.phraseList()
-            phrases += bot.name
-        }
-        val grammar = phrases.map { PhraseMatcher.normalize(it) }.filter { it.isNotEmpty() }
-            .joinToString(prefix = "[", postfix = "]") { "\"$it\"" }
+        val phrases = PhraseMatcher.grammarPhrases(
+            prefs.wakePhrase, prefs.pickerPhrase, prefs.bots(), includeBareNames = prefs.pickerOpen,
+        ) + UNKNOWN_WORD
+        // "[unk]" lets noise and other speech decode as unknown. Without it Vosk
+        // must snap every sound to the closest wake phrase.
+        val grammar = phrases.joinToString(prefix = "[", postfix = "]") { "\"$it\"" }
         return try {
-            Recognizer(model, SAMPLE_RATE.toFloat(), grammar)
+            Recognizer(model, SAMPLE_RATE.toFloat(), grammar).also {
+                it.setWords(true)
+                it.setPartialWords(true)
+            }
         } catch (_: Exception) {
-            Recognizer(model, SAMPLE_RATE.toFloat())
-        }
-    }
-
-    private fun handleMatch(match: PhraseMatch) {
-        when (match.kind) {
-            PhraseActionKind.OPEN_PICKER -> GrokLauncher.openPicker(this)
-            PhraseActionKind.OPEN_BOT -> {
-                val bot = match.botId?.let { prefs.bot(it) }
-                if (bot != null) GrokLauncher.open(this, bot)
-                else GrokLauncher.openPicker(this)
+            Recognizer(model, SAMPLE_RATE.toFloat()).also {
+                it.setWords(true)
+                it.setPartialWords(true)
             }
         }
     }
 
-    private fun extractText(json: String?): String {
-        if (json.isNullOrBlank()) return ""
-        val key = if (json.contains("\"partial\"")) "partial" else "text"
-        val token = "\"$key\""
-        val idx = json.indexOf(token)
-        if (idx < 0) return ""
-        val start = json.indexOf('"', idx + token.length + 1)
-        if (start < 0) return ""
-        val end = json.indexOf('"', start + 1)
-        if (end < 0) return ""
-        return json.substring(start + 1, end)
-    }
-
-    private fun rms(buf: ShortArray, n: Int): Int {
-        var sum = 0.0
-        for (i in 0 until n) {
-            val v = buf[i].toDouble()
-            sum += v * v
-        }
-        return sqrt(sum / n).toInt()
+    private fun handleMatch(match: PhraseMatch) {
+        WakeClock.markWake()
+        BackgroundLaunch.launch(this, match)
     }
 
     private fun shortsToBytes(src: ShortArray, n: Int, dest: ByteArray) {
@@ -288,11 +471,22 @@ class ListeningService : Service() {
 
     private fun buildNotification(): Notification {
         val open = PendingIntent.getActivity(
-            this, 0, Intent(this, MainActivity::class.java),
+            this,
+            LaunchPolicy.requestCode(LaunchPolicy.NotifKind.LISTENING),
+            Intent(this, SettingsActivity::class.java).apply {
+                action = LaunchPolicy.ACTION_OPEN_SETTINGS
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP
+            },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        val paused = pausedLocked && prefs.pauseWhileLocked
-        val text = if (paused) getString(R.string.notif_paused) else getString(R.string.notif_listening)
+        val text = when {
+            pausedForTarget -> getString(R.string.notif_paused_target)
+            pausedLocked && prefs.pauseWhileLocked -> getString(R.string.notif_paused)
+            pausedBattery -> getString(R.string.notif_paused_battery)
+            else -> getString(R.string.notif_listening)
+        }
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_mic)
             .setContentTitle(getString(R.string.app_name))
@@ -324,6 +518,13 @@ class ListeningService : Service() {
         private const val NOTIF_ID = 17
         private const val SAMPLE_RATE = 16000
         private const val COOLDOWN_MS = 1800L
+        private const val UNKNOWN_WORD = "[unk]"
+        /** Mic read size: 100 ms at 16 kHz. */
+        private const val FRAME_SAMPLES = SAMPLE_RATE / 10
+        private const val PAUSED_WAIT_MS = 2_000L
+        private const val LOCK_POLL_MS = 2_000L
+        /** Safety cap only; the lock is released explicitly whenever the mic is released. */
+        private const val WAKE_LOCK_TIMEOUT_MS = 6 * 60 * 60 * 1000L
 
         @Volatile var isRunning: Boolean = false
             private set
@@ -353,6 +554,15 @@ class ListeningService : Service() {
 
         fun requestReload() {
             instance?.reloadRequested = true
+        }
+
+        fun syncLockState(context: Context) {
+            val service = instance
+            if (service != null) {
+                service.syncLockState()
+                return
+            }
+            val prefs = Prefs(context)
         }
     }
 }

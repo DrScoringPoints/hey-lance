@@ -16,6 +16,8 @@ object GrokLauncher {
     const val GROK_PACKAGE = TargetApps.GROK_APP_PACKAGE
 
     fun open(context: Context, bot: BotEntry?) {
+        // Before the auto-tap target is set: a window event can begin the session early.
+        AutoTapLogRetention.noteLaunch()
         val app = context.applicationContext
         val prefs = Prefs(app)
         val pkg = if (bot == null) {
@@ -36,7 +38,7 @@ object GrokLauncher {
                 app.getString(R.string.grok_bot_missing, pkg)
             }
             Toast.makeText(app, missing, Toast.LENGTH_LONG).show()
-            prefs.writeAutoTapLog("Target $pkg not installed; skipped launch.")
+            prefs.appendAutoTapLog("Target $pkg not installed; skipped launch.")
             return
         }
         val observedFront = ForegroundTracker.isTargetInFront(pkg)
@@ -112,9 +114,7 @@ object GrokLauncher {
     }
 
     private fun logLaunch(app: Context, msg: String) {
-        val prefs = Prefs(app)
-        val prev = prefs.readAutoTapLog().let { if (it == "No auto-tap log yet.") "" else it }
-        prefs.writeAutoTapLog(prev + WakeClock.prefix() + " " + msg + "\n")
+        Prefs(app).appendAutoTapLogText(WakeClock.prefix() + " " + msg + "\n")
     }
 
     fun openPicker(context: Context) {

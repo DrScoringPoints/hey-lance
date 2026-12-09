@@ -67,6 +67,13 @@
             android:textSize="13sp"
             android:visibility="gone" />
 
+        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:layout_marginTop="16dp" android:text="Start dictation after opening" android:textColor="@color/text" android:textSize="16sp"/>
+        <Spinner android:id="@+id/startDictation" android:layout_width="match_parent" android:layout_height="48dp"/>
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:text="Follows the app setting, or always / never for this bot. After the chat opens, Hey Lance taps the gray mic in the composer — never Send or the orange voice button."
+            android:textColor="@color/text_muted" android:textSize="12sp" android:layout_marginTop="2dp"/>
+
         <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="12dp" android:gravity="center_vertical" android:orientation="horizontal">
             <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="Default bot (used when Skip picker is on)" android:textColor="@color/text"/>
             <com.google.android.material.materialswitch.MaterialSwitch android:id="@+id/isDefault" android:layout_width="wrap_content" android:layout_height="wrap_content"/>

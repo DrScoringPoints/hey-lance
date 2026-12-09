@@ -47,6 +47,8 @@ class AutoTapService : AccessibilityService() {
     private var botName = ""
     private var botLabel = ""
     private val log = StringBuilder()
+    /** 2.0.11: writes this session into the shared log without wiping earlier attempts. */
+    private val sessionLogWriter = AutoTapLogRetention.SessionWriter()
     private var tickScheduled = false
     private var scheduledPrefs: Prefs? = null
     private var dictateStartedAt = 0L
@@ -212,7 +214,12 @@ class AutoTapService : AccessibilityService() {
         scheduleTick(prefs, AutoTapTiming.delayMs(AutoTapTiming.After.KICK), replace = true)
     }
 
+    private fun persistSessionLog(prefs: Prefs) {
+        prefs.writeAutoTapSession(sessionLogWriter, log.toString())
+    }
+
     private fun beginSession(prefs: Prefs, name: String, label: String) {
+        sessionLogWriter.onBeginSession(AutoTapLogRetention.launchSerial())
         botName = name
         botLabel = label
         currentTarget = name
@@ -236,14 +243,14 @@ class AutoTapService : AccessibilityService() {
         log.setLength(0)
         logLine("start v" + appVersion() + " target=" + name + " label=" + label + " dictate=" + wantDictation +
             " lastChat=" + prefs.lastChatBot)
-        prefs.writeAutoTapLog(log.toString())
+        persistSessionLog(prefs)
     }
 
     private fun stopSession(prefs: Prefs, extra: String) {
         cancelTicks()
         if (extra.isNotBlank()) logLine(extra.trimEnd())
         logLine(WakeClock.summary())
-        prefs.writeAutoTapLog(log.toString())
+        persistSessionLog(prefs)
         prefs.clearAutoTapTarget()
         currentTarget = null
         session = null
@@ -292,7 +299,7 @@ class AutoTapService : AccessibilityService() {
             .append(" composer=").append(composer)
             .append(" header=").append(header)
             .append('\n')
-        prefs.writeAutoTapLog(log.toString())
+        persistSessionLog(prefs)
         if (decision == AutoTapPolicy.Action.WAIT) {
             if (BackPolicy.shouldRelaunch(
                     backTries, relaunched, pkg, targetPkg,
@@ -312,7 +319,7 @@ class AutoTapService : AccessibilityService() {
         }
         if (root == null) {
             log.append("root null after proceed; wait\n")
-            prefs.writeAutoTapLog(log.toString())
+            persistSessionLog(prefs)
             scheduleTick(prefs, AutoTapTiming.delayMs(AutoTapTiming.After.ACTION), replace = true)
             return
         }
@@ -414,7 +421,7 @@ class AutoTapService : AccessibilityService() {
                 alreadyRetried = false
                 phase = Phase.DICTATE
                 log.append("already in target chat; start dictation\n")
-                prefs.writeAutoTapLog(log.toString())
+                persistSessionLog(prefs)
                 scheduleTick(prefs, AutoTapTiming.delayMs(AutoTapTiming.After.ACTION), replace = true)
             }
             AutoTapFlow.Action.DONE -> {
@@ -458,7 +465,7 @@ class AutoTapService : AccessibilityService() {
                 }
                 val ok = scroller?.performAction(a11y) == true
                 log.append("scroll action=").append(a11y).append(" ok=").append(ok).append('\n')
-                prefs.writeAutoTapLog(log.toString())
+                persistSessionLog(prefs)
                 scheduleTick(prefs, AutoTapTiming.delayMs(AutoTapTiming.After.ACTION), replace = true)
             }
             ScrollSearch.Step.SWIPE_FORWARD, ScrollSearch.Step.SWIPE_BACKWARD -> {
@@ -468,7 +475,7 @@ class AutoTapService : AccessibilityService() {
                 val ok = swipeScroller(scroller, forward = step == ScrollSearch.Step.SWIPE_FORWARD)
                 log.append("swipe forward=").append(step == ScrollSearch.Step.SWIPE_FORWARD)
                     .append(" ok=").append(ok).append('\n')
-                prefs.writeAutoTapLog(log.toString())
+                persistSessionLog(prefs)
                 scheduleTick(prefs, AutoTapTiming.delayMs(AutoTapTiming.After.ACTION), replace = true)
             }
             ScrollSearch.Step.STOP -> stopSession(prefs, "list walk stopped without a row\n")
@@ -504,7 +511,7 @@ class AutoTapService : AccessibilityService() {
         scrollState = ScrollSearch.State()
         lastScrollStep = null
         log.append("BACK (").append(reason).append(") try=").append(backTries).append('\n')
-        prefs.writeAutoTapLog(log.toString())
+        persistSessionLog(prefs)
         performGlobalAction(GLOBAL_ACTION_BACK)
         scheduleTick(prefs, AutoTapTiming.delayMs(AutoTapTiming.After.ACTION), replace = true)
     }
@@ -515,11 +522,11 @@ class AutoTapService : AccessibilityService() {
         val launch = packageManager.getLaunchIntentForPackage(targetPkg)
         if (launch == null) {
             log.append("relaunch: $targetPkg not installed\n")
-            prefs.writeAutoTapLog(log.toString())
+            persistSessionLog(prefs)
             return
         }
         log.append("relaunch: Back left Grok Bot (front=").append(frontPkg).append("); reopening\n")
-        prefs.writeAutoTapLog(log.toString())
+        persistSessionLog(prefs)
         launch.addFlags(
             android.content.Intent.FLAG_ACTIVITY_NEW_TASK or
                 android.content.Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
@@ -610,7 +617,7 @@ class AutoTapService : AccessibilityService() {
                 }
             }
         }
-        prefs.writeAutoTapLog(log.toString())
+        persistSessionLog(prefs)
     }
 
     private fun tickDictate(prefs: Prefs, root: AccessibilityNodeInfo) {
@@ -629,7 +636,7 @@ class AutoTapService : AccessibilityService() {
         if (dictateKind != ScreenClassifier.Kind.CHAT) {
             log.append("dictate: waiting for chat (screen=").append(dictateKind)
                 .append(" wait=").append(waited).append("ms)\n")
-            prefs.writeAutoTapLog(log.toString())
+            persistSessionLog(prefs)
             if (AutoTapTiming.dictateTimedOut(waited)) {
                 stopSession(prefs, "dictate: composer never appeared\n")
                 return
@@ -653,7 +660,7 @@ class AutoTapService : AccessibilityService() {
         // mic-yield flag or a loose "listening" label as already dictating.
         ForegroundTracker.setDictationUiActive(active && picked == null)
         if (active && picked == null) {
-            prefs.writeAutoTapLog(log.toString())
+            persistSessionLog(prefs)
             stopSession(prefs, "dictation already active\n")
             return
         }
@@ -661,7 +668,7 @@ class AutoTapService : AccessibilityService() {
             if (AutoTapTiming.shouldDismissIme(waited, imeBackUsed)) {
                 imeBackUsed = true
                 log.append("dictate: dismissing keyboard once to reveal the composer mic\n")
-                prefs.writeAutoTapLog(log.toString())
+                persistSessionLog(prefs)
                 performGlobalAction(GLOBAL_ACTION_BACK)
                 scheduleTick(prefs, AutoTapTiming.delayMs(AutoTapTiming.After.ACTION), replace = true)
                 return
@@ -671,7 +678,7 @@ class AutoTapService : AccessibilityService() {
                 return
             }
             log.append("dictate: no mic button yet; retry\n")
-            prefs.writeAutoTapLog(log.toString())
+            persistSessionLog(prefs)
             scheduleTick(prefs, AutoTapTiming.delayMs(AutoTapTiming.After.ACTION), replace = true)
             return
         }
@@ -680,7 +687,7 @@ class AutoTapService : AccessibilityService() {
             ?: packed.firstOrNull { it.hint.contentDescription == picked.contentDescription && it.hint.left == picked.left }
         if (target == null) {
             log.append("dictate: picked node lost\n")
-            prefs.writeAutoTapLog(log.toString())
+            persistSessionLog(prefs)
             scheduleTick(prefs, AutoTapTiming.delayMs(AutoTapTiming.After.ACTION), replace = true)
             return
         }
@@ -696,7 +703,7 @@ class AutoTapService : AccessibilityService() {
         alreadyGestured = !clicked
         alreadyRetried = false
         phase = Phase.VERIFY_DICTATION
-        prefs.writeAutoTapLog(log.toString())
+        persistSessionLog(prefs)
         scheduleTick(prefs, AutoTapTiming.delayMs(AutoTapTiming.After.ACTION), replace = true)
     }
 
@@ -733,7 +740,7 @@ class AutoTapService : AccessibilityService() {
                 stopSession(prefs, "dictation tap sent\n")
             }
         }
-        prefs.writeAutoTapLog(log.toString())
+        persistSessionLog(prefs)
     }
 
     private fun clickNode(prefs: Prefs, node: AccessibilityNodeInfo, then: Phase, verify: Boolean = true) {
@@ -743,7 +750,7 @@ class AutoTapService : AccessibilityService() {
         if (verify) clickedRow = true
         log.append("click ok=").append(ok).append('\n')
         lastTapAt = SystemClock.elapsedRealtime()
-        prefs.writeAutoTapLog(log.toString())
+        persistSessionLog(prefs)
         if (verify) {
             alreadyGestured = false
             alreadyRetried = false

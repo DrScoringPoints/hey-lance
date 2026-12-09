@@ -61,9 +61,8 @@ object BackgroundLaunch {
     }
 
     private fun logLaunch(app: Context, msg: String) {
-        val prefs = Prefs(app)
-        val prev = prefs.readAutoTapLog().let { if (it == "No auto-tap log yet.") "" else it }
-        prefs.writeAutoTapLog(prev + WakeClock.prefix() + " " + msg + "\n")
+        if (msg.startsWith("wake start trampoline")) AutoTapLogRetention.noteLaunch()
+        Prefs(app).appendAutoTapLogText(WakeClock.prefix() + " " + msg + "\n")
     }
 
     fun canDrawOverlays(context: Context): Boolean = Settings.canDrawOverlays(context)

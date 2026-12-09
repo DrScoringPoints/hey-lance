@@ -5,7 +5,7 @@ A personal Android voice assistant you sideload on your phone. It listens for a 
 This tree is a **December 2026 rebuild**, directed by Devin and built with Grok Bot. It reconstructs the 1.0.x features from memory after the original source was lost. It is not a line-for-line copy of the October 2026 app.
 
 Package: `com.heylance.app`  
-Current version: 2.0.10
+Current version: 2.0.11
 
 
 ## Features
@@ -26,6 +26,7 @@ Current version: 2.0.10
 - After a reboot or app update, a "Tap to resume listening" notification appears. The microphone service starts when you open the app or tap that notification (Android does not allow a microphone foreground service to start from a boot broadcast).
 - Bot-list JSON import and export, so a personal roster can be loaded without baking names into the source
 - Share last auto-tap log, for tuning the Grok home-screen tap
+- The shared auto-tap log keeps the last 10 heard wakes (attempts). An attempt starts at its "wake start trampoline" line, or at the auto-tap "start v..." line when the wake logged no trampoline. Older attempts are dropped; starting auto-tap no longer wipes earlier wakes, and sharing trims an old long log (2.0.11)
 - Hey Lance stays out of Recents so swiping away background apps will not close it by mistake. Listening keeps running; the persistent notification opens Settings
 - No ads, no sign-in, no analytics, and no API tokens in the source
 
@@ -37,7 +38,6 @@ The original signing key is gone. This rebuild uses a **new** signing key. Andro
 
 Uninstall the old `com.heylance.app` first, then install this APK and grant microphone, notifications, Accessibility (for auto-tap), and background-listening again. 2.0.1 can update a 2.0.0 install that was already signed with this same new key.
 
-
 ## Updates
 
 The latest Hey Lance APK is on the GitHub releases page: https://github.com/DrScoringPoints/hey-lance/releases/latest
@@ -48,7 +48,7 @@ Android keeps the bot list and settings when the new APK is signed with the same
 
 This does not apply to the original Hey Lance from before 2.0. That app used a different signing key, so it still has to be uninstalled first.
 
-Hey Lance 2.0.10 does not check GitHub by itself. The update is a manual download and install of the latest release APK.
+Hey Lance does not check GitHub by itself yet. The update is a manual download and install of the latest release APK.
 
 ## Speech model and size
 

@@ -21,7 +21,7 @@ object ListeningController {
     const val RESUME_CHANNEL_ID = "hey_lance_resume"
     const val RESUME_NOTIF_ID = 18
 
-    enum class UiState { OFF, NEEDS_PERMISSION, PENDING_RESUME, LISTENING, PAUSED_LOCKED }
+    enum class UiState { OFF, NEEDS_PERMISSION, PENDING_RESUME, LISTENING, PAUSED_LOCKED, PAUSED_TARGET }
 
     fun hasMic(context: Context): Boolean =
         ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
@@ -49,8 +49,11 @@ object ListeningController {
         if (!prefs.listeningEnabled) return UiState.OFF
         if (!hasMic(context)) return UiState.NEEDS_PERMISSION
         if (prefs.pendingResume && !ListeningService.isRunning) return UiState.PENDING_RESUME
-        if (ListeningService.isRunning && prefs.pauseWhileLocked && !prefs.screenOn) {
+        if (ListeningService.isRunning && LockPause.shouldPause(context, prefs.pauseWhileLocked)) {
             return UiState.PAUSED_LOCKED
+        }
+        if (ListeningService.isRunning && ForegroundTracker.isDictationActive()) {
+            return UiState.PAUSED_TARGET
         }
         // Enabled, permission granted, and not waiting on a foreground resume.
         return UiState.LISTENING
@@ -123,17 +126,17 @@ object ListeningController {
         listen.enableVibration(false)
         listen.setShowBadge(false)
         nm.createNotificationChannel(listen)
+        BackgroundLaunch.ensureChannel(context)
     }
 
     fun postResumeNotification(context: Context) {
         ensureChannels(context)
         val app = context.applicationContext
-        val open = Intent(app, MainActivity::class.java).apply {
-            action = ACTION_RESUME
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        }
+        val open = BackgroundLaunch.resumeIntent(app)
         val pi = PendingIntent.getActivity(
-            app, 1, open,
+            app,
+            LaunchPolicy.requestCode(LaunchPolicy.NotifKind.RESUME),
+            open,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val notif = NotificationCompat.Builder(app, RESUME_CHANNEL_ID)

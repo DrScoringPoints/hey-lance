@@ -26,4 +26,58 @@ class AutoTapMatcherTest {
         assertFalse(AutoTapMatcher.matches("Chat with Beta", "Alpha", "Alpha"))
         assertFalse(AutoTapMatcher.matches("Alphabet soup", "Beta", "Beta"))
     }
+
+    @Test
+    fun fullSidebarLabelWithRole() {
+        assertTrue(
+            AutoTapMatcher.matches(
+                "Julio · Financial Planner",
+                "Julio",
+                "Julio · Financial Planner",
+            )
+        )
+        assertTrue(
+            AutoTapMatcher.matches(
+                "Sherry · Admin Assistant",
+                "Sherry",
+                "Sherry · Admin Assistant",
+            )
+        )
+        assertTrue(
+            AutoTapMatcher.matches(
+                "Lance · Gaming expert",
+                "Lance",
+                "Lance · Gaming expert",
+            )
+        )
+    }
+
+    @Test
+    fun sidebarLabelInsideLargerNodeText() {
+        assertTrue(
+            AutoTapMatcher.matches(
+                "Chat with Julio · Financial Planner",
+                "Julio",
+                "Julio · Financial Planner",
+            )
+        )
+        assertTrue(
+            AutoTapMatcher.matches(
+                "Julio · Financial Planner\nLast message today",
+                "Julio",
+                "Julio · Financial Planner",
+            )
+        )
+    }
+
+    @Test
+    fun roleLabelDoesNotMatchADifferentBot() {
+        assertFalse(
+            AutoTapMatcher.matches(
+                "Julio · Financial Planner",
+                "Sherry",
+                "Sherry · Admin Assistant",
+            )
+        )
+    }
 }

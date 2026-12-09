@@ -62,6 +62,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        ListeningService.syncLockState(this)
         ListeningController.onAppForeground(this)
         refresh()
     }
@@ -89,6 +90,7 @@ class MainActivity : AppCompatActivity() {
         val state = ListeningController.uiState(this)
         val checked = state == ListeningController.UiState.LISTENING ||
             state == ListeningController.UiState.PAUSED_LOCKED ||
+            state == ListeningController.UiState.PAUSED_TARGET ||
             state == ListeningController.UiState.PENDING_RESUME
         suppressSwitch = true
         binding.listenSwitch.isChecked = checked
@@ -96,6 +98,7 @@ class MainActivity : AppCompatActivity() {
         binding.statusLabel.setText(
             when (state) {
                 ListeningController.UiState.PAUSED_LOCKED -> R.string.listening_paused
+                ListeningController.UiState.PAUSED_TARGET -> R.string.listening_paused_target
                 ListeningController.UiState.LISTENING -> R.string.listening_on
                 ListeningController.UiState.PENDING_RESUME -> R.string.listening_pending
                 ListeningController.UiState.NEEDS_PERMISSION -> R.string.listening_needs_permission
@@ -111,6 +114,8 @@ class MainActivity : AppCompatActivity() {
                 getString(R.string.hint_pending)
             ListeningController.UiState.PAUSED_LOCKED ->
                 getString(R.string.hint_paused)
+            ListeningController.UiState.PAUSED_TARGET ->
+                getString(R.string.hint_paused_target)
             ListeningController.UiState.LISTENING ->
                 getString(R.string.hint_on, prefs.wakePhrase)
         }

@@ -42,7 +42,7 @@
             <com.google.android.material.materialswitch.MaterialSwitch android:id="@+id/pauseLocked" android:layout_width="wrap_content" android:layout_height="wrap_content"/>
         </LinearLayout>
         <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
-            android:text="Saves heat and battery. The mic stays held, but recognition pauses until you unlock."
+            android:text="Saves battery. The mic is fully released until you unlock."
             android:textColor="@color/text_muted" android:textSize="12sp" android:layout_marginTop="2dp"/>
 
         <LinearLayout
@@ -56,12 +56,50 @@
             <com.google.android.material.materialswitch.MaterialSwitch android:id="@+id/soundGate" android:layout_width="wrap_content" android:layout_height="wrap_content"/>
         </LinearLayout>
         <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
-            android:text="Can miss a short &quot;hey&quot;. Try Sensitivity High, or turn this off."
+            android:text="Saves battery. Speech recognition only runs when there is sound, and keeps the 0.4 s before it so a short &quot;hey&quot; is not cut off."
             android:textColor="@color/text_muted" android:textSize="12sp" android:layout_marginTop="2dp"/>
 
         <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
             android:layout_marginTop="16dp" android:text="Sensitivity" android:textColor="@color/text" android:textSize="16sp"/>
         <Spinner android:id="@+id/sensitivity" android:layout_width="match_parent" android:layout_height="48dp"/>
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:text="How loud a sound must be when &quot;Only listen when there is sound&quot; is on. This is not the wake-word strictness."
+            android:textColor="@color/text_muted" android:textSize="12sp" android:layout_marginTop="2dp"/>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+            <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+                android:text="Battery saver" android:textColor="@color/text" android:textSize="16sp"/>
+            <com.google.android.material.materialswitch.MaterialSwitch android:id="@+id/batterySaver" android:layout_width="wrap_content" android:layout_height="wrap_content"/>
+        </LinearLayout>
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:text="Stops listening when the battery is under 15% and not charging. Off by default."
+            android:textColor="@color/text_muted" android:textSize="12sp" android:layout_marginTop="2dp"/>
+
+        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:layout_marginTop="16dp" android:text="Wake sensitivity" android:textColor="@color/text" android:textSize="16sp"/>
+        <Spinner android:id="@+id/wakeSensitivity" android:layout_width="match_parent" android:layout_height="48dp"/>
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:text="How easily a spoken wake word is accepted. Low is strict (default) and ignores a bare &quot;hey&quot; or a low-confidence match."
+            android:textColor="@color/text_muted" android:textSize="12sp" android:layout_marginTop="2dp"/>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+            <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+                android:text="Start dictation after opening" android:textColor="@color/text" android:textSize="16sp"/>
+            <com.google.android.material.materialswitch.MaterialSwitch android:id="@+id/startDictation" android:layout_width="wrap_content" android:layout_height="wrap_content"/>
+        </LinearLayout>
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:text="After auto-tapping a Grok Bot chat, also tap the gray mic in the composer. Never Send or the orange voice button. Individual bots can override this."
+            android:textColor="@color/text_muted" android:textSize="12sp" android:layout_marginTop="2dp"/>
 
         <LinearLayout
             android:layout_width="match_parent"
@@ -110,12 +148,36 @@
         <com.google.android.material.button.MaterialButton
             android:id="@+id/openA11y" style="@style/Widget.Material3.Button.OutlinedButton"
             android:layout_width="match_parent" android:layout_height="56dp"
-            android:layout_marginTop="8dp" android:text="Accessibility (auto-tap in Grok)" android:textAllCaps="false"/>
+            android:layout_marginTop="8dp" android:text="Accessibility (auto-tap in Grok Bot)" android:textAllCaps="false"/>
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/pickGrokBot" style="@style/Widget.Material3.Button.OutlinedButton"
+            android:layout_width="match_parent" android:layout_height="56dp"
+            android:layout_marginTop="8dp" android:text="Grok Bot app" android:textAllCaps="false"/>
+        <TextView android:id="@+id/grokBotSummary" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:text="Not chosen yet. Default is the Grok Bot app (ai.x.grok.bot)."
+            android:textColor="@color/text_muted" android:textSize="12sp" android:layout_marginTop="2dp"/>
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/battery" style="@style/Widget.Material3.Button.OutlinedButton"
             android:layout_width="match_parent" android:layout_height="56dp"
             android:layout_marginTop="8dp" android:text="Allow background listening" android:textAllCaps="false"/>
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/openOverlay" style="@style/Widget.Material3.Button.OutlinedButton"
+            android:layout_width="match_parent" android:layout_height="56dp"
+            android:layout_marginTop="8dp" android:text="Display over other apps" android:textAllCaps="false"/>
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:text="Needed so saying the wake word can open Grok while Hey Lance is in the background."
+            android:textColor="@color/text_muted" android:textSize="12sp" android:layout_marginTop="2dp"/>
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/openFullScreen" style="@style/Widget.Material3.Button.OutlinedButton"
+            android:layout_width="match_parent" android:layout_height="56dp"
+            android:layout_marginTop="8dp" android:text="Full-screen notifications" android:textAllCaps="false"/>
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:text="Backup if Display over other apps is off: a heads-up that can open the bot for you."
+            android:textColor="@color/text_muted" android:textSize="12sp" android:layout_marginTop="2dp"/>
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/shareLog" style="@style/Widget.Material3.Button.OutlinedButton"

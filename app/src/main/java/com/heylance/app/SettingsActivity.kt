@@ -1,5 +1,6 @@
 package com.heylance.app
 
+import android.app.NotificationManager
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -51,7 +52,12 @@ class SettingsActivity : AppCompatActivity() {
     ) { uri ->
         if (uri == null) return@registerForActivityResult
         try {
-            val raw = contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }.orEmpty()
+            val raw = contentResolver.openInputStream(uri)
+                ?.bufferedReader(Charsets.UTF_8)
+                ?.use { it.readText() }
+                .orEmpty()
+                .trim()
+                .removePrefix("﻿")
             prefs.importJson(raw)
             bind()
             Toast.makeText(this, "Bot list imported.", Toast.LENGTH_SHORT).show()
@@ -72,6 +78,11 @@ class SettingsActivity : AppCompatActivity() {
             android.R.layout.simple_spinner_dropdown_item,
             listOf("Low", "Normal", "High")
         )
+        binding.wakeSensitivity.adapter = ArrayAdapter(
+            this,
+            android.R.layout.simple_spinner_dropdown_item,
+            listOf("Low (strict)", "Normal", "High")
+        )
 
         bind()
         ready = true
@@ -87,8 +98,17 @@ class SettingsActivity : AppCompatActivity() {
         binding.soundGate.setOnCheckedChangeListener { _, checked ->
             if (ready) prefs.soundGate = checked
         }
+        binding.batterySaver.setOnCheckedChangeListener { _, checked ->
+            if (ready) {
+                prefs.batterySaver = checked
+                ListeningService.syncLockState(this)
+            }
+        }
         binding.skipPicker.setOnCheckedChangeListener { _, checked ->
             if (ready) prefs.skipPicker = checked
+        }
+        binding.startDictation.setOnCheckedChangeListener { _, checked ->
+            if (ready) prefs.startDictation = checked
         }
 
         binding.manageBots.setOnClickListener {
@@ -100,11 +120,16 @@ class SettingsActivity : AppCompatActivity() {
             ).show()
         }
         binding.exportBots.setOnClickListener { exportLauncher.launch("hey-lance-bots.json") }
-        binding.importBots.setOnClickListener { importLauncher.launch(arrayOf("application/json", "text/*")) }
+        binding.importBots.setOnClickListener { importLauncher.launch(arrayOf("*/*")) }
         binding.openA11y.setOnClickListener {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         }
+        binding.pickGrokBot.setOnClickListener {
+            startActivity(Intent(this, PickGrokBotActivity::class.java))
+        }
         binding.battery.setOnClickListener { requestBatteryExemption() }
+        binding.openOverlay.setOnClickListener { requestOverlayPermission() }
+        binding.openFullScreen.setOnClickListener { requestFullScreenPermission() }
         binding.shareLog.setOnClickListener {
             val send = Intent(Intent.ACTION_SEND).apply {
                 type = "text/plain"
@@ -118,21 +143,24 @@ class SettingsActivity : AppCompatActivity() {
             @Suppress("DEPRECATION")
             packageManager.getPackageInfo(packageName, 0).versionName
         } catch (_: Exception) {
-            "2.0.1"
+            "2.0.6"
         }
         binding.version.text = "Hey Lance $ver (2026 rebuild)  ·  com.heylance.app"
     }
 
     override fun onResume() {
         super.onResume()
+        ListeningService.syncLockState(this)
         ListeningController.onAppForeground(this)
         bindListenSwitch()
+        bindGrokBotSummary()
     }
 
     override fun onPause() {
         prefs.wakePhrase = binding.wakePhrase.text?.toString().orEmpty().ifBlank { "hey lance" }
         prefs.pickerPhrase = binding.pickerPhrase.text?.toString().orEmpty().ifBlank { "open picker" }
         prefs.sensitivity = binding.sensitivity.selectedItemPosition
+        prefs.wakeSensitivity = binding.wakeSensitivity.selectedItemPosition
         super.onPause()
     }
 
@@ -150,10 +178,14 @@ class SettingsActivity : AppCompatActivity() {
 
     private fun bind() {
         bindListenSwitch()
+        bindGrokBotSummary()
         binding.pauseLocked.isChecked = prefs.pauseWhileLocked
         binding.soundGate.isChecked = prefs.soundGate
+        binding.batterySaver.isChecked = prefs.batterySaver
         binding.skipPicker.isChecked = prefs.skipPicker
         binding.sensitivity.setSelection(prefs.sensitivity.coerceIn(0, 2))
+        binding.wakeSensitivity.setSelection(prefs.wakeSensitivity.coerceIn(0, 2))
+        binding.startDictation.isChecked = prefs.startDictation
         binding.wakePhrase.setText(prefs.wakePhrase)
         binding.pickerPhrase.setText(prefs.pickerPhrase)
     }
@@ -162,10 +194,27 @@ class SettingsActivity : AppCompatActivity() {
         val state = ListeningController.uiState(this)
         val checked = state == ListeningController.UiState.LISTENING ||
             state == ListeningController.UiState.PAUSED_LOCKED ||
+            state == ListeningController.UiState.PAUSED_TARGET ||
             state == ListeningController.UiState.PENDING_RESUME
         suppressListen = true
         binding.listenSwitch.isChecked = checked
         suppressListen = false
+    }
+
+    private fun bindGrokBotSummary() {
+        val pkg = prefs.resolvedGrokBotPackage()
+        val saved = prefs.grokBotPackage
+        val label = try {
+            val appInfo = packageManager.getApplicationInfo(pkg, 0)
+            packageManager.getApplicationLabel(appInfo).toString()
+        } catch (_: Exception) {
+            null
+        }
+        binding.grokBotSummary.text = when {
+            label != null -> "$label ($pkg)"
+            saved.isNotBlank() -> saved
+            else -> "Default: Grok Bot ($pkg). Tap to pick a different app if this is wrong."
+        }
     }
 
     private fun requestBatteryExemption() {
@@ -178,5 +227,32 @@ class SettingsActivity : AppCompatActivity() {
         val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
         intent.data = Uri.parse("package:$packageName")
         startActivity(intent)
+    }
+
+    private fun requestOverlayPermission() {
+        if (Settings.canDrawOverlays(this)) {
+            Toast.makeText(this, "Display over other apps is already allowed.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val intent = Intent(
+            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+            Uri.parse("package:$packageName")
+        )
+        startActivity(intent)
+    }
+
+    private fun requestFullScreenPermission() {
+        if (Build.VERSION.SDK_INT >= 34) {
+            val nm = getSystemService(NotificationManager::class.java)
+            if (nm.canUseFullScreenIntent()) {
+                Toast.makeText(this, "Full-screen notifications are already allowed.", Toast.LENGTH_SHORT).show()
+                return
+            }
+            val intent = Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT)
+            intent.data = Uri.parse("package:$packageName")
+            startActivity(intent)
+        } else {
+            Toast.makeText(this, "This device does not need a separate full-screen notification setting.", Toast.LENGTH_SHORT).show()
+        }
     }
 }
